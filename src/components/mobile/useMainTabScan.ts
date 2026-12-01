@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   getNativeBridgeDiagnostics,
-  getNativeHost,
   NativeBridgeError,
   scanCode,
 } from '../../services/nativeBridge'
@@ -76,17 +75,7 @@ export function useMainTabScan({ enabled = true }: { enabled?: boolean } = {}) {
     setScanFeedback(null)
 
     try {
-      const host = getNativeHost()
       const result = await scanCode({ scanType: 'qr' })
-
-      // Current Android provides the verified scan-dispatch contract. Do not infer iOS support.
-      if (host !== 'android') {
-        setScanFeedback({
-          message: '当前 App 尚未提供可验证的扫码分流能力',
-          status: 'warning',
-        })
-        return
-      }
 
       // Native owns device QR flows, including vending callbacks without consumeUse.
       if (
@@ -95,15 +84,18 @@ export function useMainTabScan({ enabled = true }: { enabled?: boolean } = {}) {
       ) {
         return
       }
-      if (result.isDevice !== false) return
-
+      // A trusted invite URL is positive evidence of an H5 buddy code, even
+      // when the host returns only raw QR text. Unknown unclassified results
+      // may belong to a Native-owned transaction, so leave those untouched.
       try {
         parseBuddyInviteCode(
           result.code,
           import.meta.env.VITE_BUDDY_PUBLIC_ORIGIN ?? '',
         )
       } catch {
-        setScanFeedback({ message: '暂不支持此二维码', status: 'warning' })
+        if (result.isDevice === false) {
+          setScanFeedback({ message: '暂不支持此二维码', status: 'warning' })
+        }
         return
       }
 
