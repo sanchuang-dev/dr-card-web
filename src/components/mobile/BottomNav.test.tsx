@@ -154,21 +154,47 @@ describe('BottomNav middle scan item', () => {
     expect(screen.queryByText('暂不支持此二维码')).toBeNull()
   })
 
-  it('does not infer a new iOS scan-dispatch contract from a legacy raw result', async () => {
+  it.each([undefined, false] as const)('routes a trusted iOS buddy QR without platform blocking (isDevice=%s)', async (isDevice) => {
+    vi.stubEnv('VITE_BUDDY_PUBLIC_ORIGIN', 'https://kbs.3cgroup.cn')
     bridgeMocks.getNativeHost.mockReturnValue('ios')
     bridgeMocks.getNativeBridgeDiagnostics.mockReturnValue({
       capabilities: { scanCode: true },
     })
     bridgeMocks.scanCode.mockResolvedValueOnce({
       code: buddyQr,
-      isDevice: false,
+      ...(isDevice === undefined ? {} : { isDevice }),
     })
 
     renderNav()
     fireEvent.click(screen.getByRole('button', { name: '扫码' }))
 
-    expect(await screen.findByText('当前 App 尚未提供可验证的扫码分流能力')).toBeTruthy()
+    await waitFor(() => expect(currentPath()).toBe('/buddy/accept'))
+    expect(JSON.parse(screen.getByTestId('current-route').getAttribute('data-state') ?? 'null'))
+      .toEqual({ buddyScan: { source: 'native-buddy-recognition', raw: buddyQr } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each([
+    { code: buddyQr, isDevice: true },
+    { code: buddyQr, consumeUse: '11' },
+    { code: 'DEVICE-QR-017' },
+    { code: 'https://untrusted.example/buddy/invite/scan?code=550e8400-e29b-41d4-a716-446655440000' },
+  ])('does not dispatch Native-owned or unclassified non-invite results: %j', async (result) => {
+    vi.stubEnv('VITE_BUDDY_PUBLIC_ORIGIN', 'https://kbs.3cgroup.cn')
+    bridgeMocks.getNativeHost.mockReturnValue('ios')
+    bridgeMocks.getNativeBridgeDiagnostics.mockReturnValue({
+      capabilities: { scanCode: true },
+    })
+    bridgeMocks.scanCode.mockResolvedValueOnce(result)
+
+    renderNav()
+    const button = screen.getByRole('button', { name: '扫码' }) as HTMLButtonElement
+    fireEvent.click(button)
+
+    await waitFor(() => expect(button.disabled).toBe(false))
+    expect(bridgeMocks.scanCode).toHaveBeenCalledTimes(1)
     expect(currentPath()).toBe('/')
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('returns quietly on cancellation', async () => {
